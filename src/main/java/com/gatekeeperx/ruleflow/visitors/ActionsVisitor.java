@@ -31,7 +31,7 @@ public class ActionsVisitor {
             } else {
                 throw new IllegalArgumentException("Cannot find action name or identifier in " + action.getText());
             }
-            return new Pair<>(name, new ActionVisitor(visitor).visit(action));
+            return new Pair<>(name, new ActionVisitor(visitor, name).visit(action));
         })
         .collect(Collectors.toList());
     }
@@ -39,10 +39,15 @@ public class ActionsVisitor {
 
 class ActionVisitor {
 
-    private final Visitor visitor;
+    /** Actions whose string parameters are rendered as HTML: interpolated values are HTML-escaped. */
+    private static final String SEND_EMAIL = "send_email";
 
-    public ActionVisitor(Visitor visitor) {
+    private final Visitor visitor;
+    private final boolean escapeHtml;
+
+    public ActionVisitor(Visitor visitor, String actionName) {
         this.visitor = visitor;
+        this.escapeHtml = SEND_EMAIL.equals(actionName);
     }
 
     public Map<String, String> visit(RuleFlowLanguageParser.ActionContext action) {
@@ -59,8 +64,14 @@ class ActionVisitor {
 
     private String evaluateActionParamValue(RuleFlowLanguageParser.ActionParamValueContext fieldValue) {
         if (fieldValue.validValue() != null) {
-            // Handle string literals, numbers, booleans, etc.
-            return fieldValue.validValue().getText().replace("'", "");
+            RuleFlowLanguageParser.ValidValueContext validValue = fieldValue.validValue();
+            if (validValue.string != null) {
+                // String literal: unescape it, then replace {{path}} placeholders with event values
+                String text = ActionParamInterpolator.unescapeStringLiteral(validValue.getText());
+                return ActionParamInterpolator.interpolate(text, visitor.getData(), escapeHtml);
+            }
+            // Numbers, booleans, null, current date
+            return validValue.getText().replace("'", "");
         } else if (fieldValue.validProperty() != null) {
             // Handle property references - resolve the actual value from the request data
             try {
