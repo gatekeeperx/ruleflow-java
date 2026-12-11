@@ -21,11 +21,16 @@ import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -86,11 +91,29 @@ class ActionParamInterpolationTest {
             Map<String, Object> event = toMap(testCase.get("event"));
             String expected = testCase.get("expected").getAsString();
             String action = testCase.has("action") ? testCase.get("action").getAsString() : "send_email";
+            String field = testCase.has("field") ? testCase.get("field").getAsString() : "content";
             tests.add(DynamicTest.dynamicTest(name, () ->
-                Assertions.assertEquals(expected, evaluateParams(action, "'content': " + param, event).get("content"))));
+                Assertions.assertEquals(expected, evaluateParams(action, "'" + field + "': " + param, event).get(field))));
         }
         Assertions.assertFalse(tests.isEmpty());
         return tests.stream();
+    }
+
+    /**
+     * The fixture is duplicated in ruleflow-ts (packages/dsl-tests/tests/fixtures). Both repos pin the same hash,
+     * so a change in one copy fails here until the other copy and both constants are updated together.
+     */
+    private static final String SHARED_FIXTURE_SHA256 = "11a5467ec316f64bfec7f410f8449b3a6a7e47af527ffcea0de517087e8eeb37";
+
+    @Test
+    void shared_fixture_matches_the_ruleflow_ts_copy() throws Exception {
+        byte[] bytes;
+        try (InputStream in = ActionParamInterpolationTest.class.getResourceAsStream("/action-interpolation-cases.json")) {
+            bytes = in.readAllBytes();
+        }
+        String sha256 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        Assertions.assertEquals(SHARED_FIXTURE_SHA256, sha256,
+            "action-interpolation-cases.json changed: copy it to ruleflow-ts and update the hash in both repos");
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -109,16 +132,71 @@ class ActionParamInterpolationTest {
     }
 
     @Test
-    void java_values_use_string_value_of() {
+    void java_values_are_written_like_ruleflow_ts() {
+        Map<String, Object> nested = new LinkedHashMap<>();
+        nested.put("k", "v");
+        nested.put("z", null);
+        nested.put("d", 3.0d);
+        nested.put("arr", new Object[] {1, 2L});
         Map<String, Object> event = new HashMap<>();
         event.put("decimal", 10.5d);
+        event.put("whole", 10.0d);
+        event.put("float", 2.5f);
+        event.put("big", new BigDecimal("10.50"));
+        event.put("long", 123456789012345L);
         event.put("list", List.of("a", "b"));
-        event.put("map", new LinkedHashMap<>(Map.of("k", "v")));
-        Map<String, String> params = evaluateParams(
-            "'d': '{{decimal}}', 'l': '{{list}}', 'm': '{{map}}'", event);
+        event.put("map", nested);
+        Map<String, String> params = evaluateParams("notify",
+            "'d': '{{decimal}}', 'w': '{{whole}}', 'f': '{{float}}', 'b': '{{big}}', 'n': '{{long}}', 'l': '{{list}}', 'm': '{{map}}'",
+            event);
         Assertions.assertEquals("10.5", params.get("d"));
-        Assertions.assertEquals("[a, b]", params.get("l"));
-        Assertions.assertEquals("{k=v}", params.get("m"));
+        Assertions.assertEquals("10", params.get("w"));
+        Assertions.assertEquals("2.5", params.get("f"));
+        Assertions.assertEquals("10.5", params.get("b"));
+        Assertions.assertEquals("123456789012345", params.get("n"));
+        Assertions.assertEquals("[\"a\",\"b\"]", params.get("l"));
+        Assertions.assertEquals("{\"k\":\"v\",\"z\":null,\"d\":3,\"arr\":[1,2]}", params.get("m"));
+    }
+
+    @Test
+    void doubles_are_written_like_javascript_numbers() {
+        Assertions.assertEquals("0", ActionParamInterpolator.formatValue(0.0d));
+        Assertions.assertEquals("0", ActionParamInterpolator.formatValue(-0.0d));
+        Assertions.assertEquals("0.1", ActionParamInterpolator.formatValue(0.1d));
+        Assertions.assertEquals("0.000001", ActionParamInterpolator.formatValue(1e-6d));
+        Assertions.assertEquals("1e-7", ActionParamInterpolator.formatValue(1e-7d));
+        Assertions.assertEquals("1.5e-7", ActionParamInterpolator.formatValue(1.5e-7d));
+        Assertions.assertEquals("100000000000000000000", ActionParamInterpolator.formatValue(1e20d));
+        Assertions.assertEquals("1e+21", ActionParamInterpolator.formatValue(1e21d));
+        Assertions.assertEquals("-1.25e+22", ActionParamInterpolator.formatValue(-1.25e22d));
+        Assertions.assertEquals("NaN", ActionParamInterpolator.formatValue(Double.NaN));
+        Assertions.assertEquals("Infinity", ActionParamInterpolator.formatValue(Double.POSITIVE_INFINITY));
+        Assertions.assertEquals("-Infinity", ActionParamInterpolator.formatValue(Double.NEGATIVE_INFINITY));
+        Assertions.assertEquals("", ActionParamInterpolator.formatValue(null));
+        Assertions.assertEquals("[null,null]", ActionParamInterpolator.formatValue(Arrays.asList(Double.NaN, null)));
+    }
+
+    @Test
+    void literals_without_placeholders_keep_the_0_19_3_apostrophe_handling() {
+        Map<String, String> params = evaluateParams(
+            "'a': 'it''s', 'b': 'O\\'Brien', 'c': 'Code {{1}} it''s', 'd': 'it''s {{customer.name}}'",
+            Map.of("customer", Map.of("name", "Ana")));
+        Assertions.assertEquals("its", params.get("a"));
+        Assertions.assertEquals("O\\Brien", params.get("b"));
+        Assertions.assertEquals("Code {{1}} its", params.get("c"));
+        Assertions.assertEquals("it's Ana", params.get("d"));
+    }
+
+    @Test
+    void only_the_send_email_content_is_html_escaped() {
+        Map<String, Object> event = Map.of("v", "<b>&'\"");
+        Map<String, String> email = evaluateParams(
+            "'to': '{{v}}', 'subject': '{{v}}', 'content': '{{v}}', 'other': '{{v}}'", event);
+        Assertions.assertEquals("<b>&'\"", email.get("to"));
+        Assertions.assertEquals("<b>&'\"", email.get("subject"));
+        Assertions.assertEquals("<b>&'\"", email.get("other"));
+        Assertions.assertEquals("&lt;b&gt;&amp;&#39;&quot;", email.get("content"));
+        Assertions.assertEquals("<b>&'\"", evaluateParams("notify", "'content': '{{v}}'", event).get("content"));
     }
 
     @Test
@@ -269,7 +347,7 @@ class ActionParamInterpolationTest {
     }
 
     private static boolean mayDiffer(String rawParamText) {
-        return rawParamText.contains("{{") || rawParamText.contains("\\'") || rawParamText.contains("''");
+        return ActionParamInterpolator.hasPlaceholder(rawParamText);
     }
 
     private static final String DIFFERENTIAL_WORKFLOW = """
@@ -284,7 +362,7 @@ class ActionParamInterpolationTest {
         """;
 
     @Test
-    void only_parameters_with_placeholders_or_escaped_apostrophes_differ_from_0_19_3() {
+    void only_parameters_with_placeholders_differ_from_0_19_3() {
         RuleFlowLanguageLexer lexer = new RuleFlowLanguageLexer(CharStreams.fromString(DIFFERENTIAL_WORKFLOW));
         RuleFlowLanguageParser parser = new RuleFlowLanguageParser(new CommonTokenStream(lexer));
         ParseTree tree = parser.parse();
@@ -344,7 +422,8 @@ class ActionParamInterpolationTest {
 
         Assertions.assertEquals("Alerta Ana", r1.get("subject"));
         Assertions.assertEquals("It's a review for ana@example.com", r2.get("reason"));
-        Assertions.assertEquals("O'Brien", r3.get("note"));
+        // No valid placeholder: same output as 0.19.3
+        Assertions.assertEquals("O\\Brien", r3.get("note"));
         Assertions.assertEquals("Code {{1}}", r3.get("twilio"));
 
         Assertions.assertEquals("Alerta {{customer.name}}", legacyParams(allActions.get(0).action(0), visitor).get("subject"));

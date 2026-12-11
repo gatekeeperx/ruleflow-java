@@ -39,15 +39,16 @@ public class ActionsVisitor {
 
 class ActionVisitor {
 
-    /** Actions whose string parameters are rendered as HTML: interpolated values are HTML-escaped. */
+    /** The only parameter rendered as HTML: the body of send_email. Its interpolated values are HTML-escaped. */
     private static final String SEND_EMAIL = "send_email";
+    private static final String SEND_EMAIL_HTML_PARAM = "content";
 
     private final Visitor visitor;
-    private final boolean escapeHtml;
+    private final boolean isSendEmail;
 
     public ActionVisitor(Visitor visitor, String actionName) {
         this.visitor = visitor;
-        this.escapeHtml = SEND_EMAIL.equals(actionName);
+        this.isSendEmail = SEND_EMAIL.equals(actionName);
     }
 
     public Map<String, String> visit(RuleFlowLanguageParser.ActionContext action) {
@@ -55,23 +56,25 @@ class ActionVisitor {
             return action.action_params().param_pairs().param_pair().stream()
                 .collect(Collectors.toMap(
                     a -> a.field_name.getText().replace("'", ""),
-                    a -> evaluateActionParamValue(a.field_value)
+                    a -> evaluateActionParamValue(a.field_name.getText().replace("'", ""), a.field_value)
             ));
         } else {
             return Map.of();
         }
     }
 
-    private String evaluateActionParamValue(RuleFlowLanguageParser.ActionParamValueContext fieldValue) {
+    private String evaluateActionParamValue(String fieldName, RuleFlowLanguageParser.ActionParamValueContext fieldValue) {
         if (fieldValue.validValue() != null) {
             RuleFlowLanguageParser.ValidValueContext validValue = fieldValue.validValue();
-            if (validValue.string != null) {
-                // String literal: unescape it, then replace {{path}} placeholders with event values
-                String text = ActionParamInterpolator.unescapeStringLiteral(validValue.getText());
+            String raw = validValue.getText();
+            if (validValue.string != null && ActionParamInterpolator.hasPlaceholder(raw)) {
+                // String literal with {{path}} placeholders: unescape it, then replace them with event values
+                boolean escapeHtml = isSendEmail && SEND_EMAIL_HTML_PARAM.equals(fieldName);
+                String text = ActionParamInterpolator.unescapeStringLiteral(raw);
                 return ActionParamInterpolator.interpolate(text, visitor.getData(), escapeHtml);
             }
-            // Numbers, booleans, null, current date
-            return validValue.getText().replace("'", "");
+            // Numbers, booleans, null, current date and string literals without placeholders: unchanged since 0.19.3
+            return raw.replace("'", "");
         } else if (fieldValue.validProperty() != null) {
             // Handle property references - resolve the actual value from the request data
             try {

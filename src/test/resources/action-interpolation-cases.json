@@ -1,5 +1,5 @@
 {
-  "description": "Shared cases for action parameter interpolation. Keep this file byte-identical in ruleflow-java (src/test/resources) and ruleflow-ts (packages/dsl-tests/tests/fixtures). 'param' is the raw DSL string literal, quotes included; it is used as the 'content' parameter of action('<action>', ...), where 'action' defaults to 'send_email'. Values inserted into send_email parameters are HTML-escaped; values inserted into other actions are not. 'event' is merged with {\"user_id\": 15}, which makes the test rule match.",
+  "description": "Shared cases for action parameter interpolation. Keep this file byte-identical in ruleflow-java (src/test/resources) and ruleflow-ts (packages/dsl-tests/tests/fixtures). 'param' is the raw DSL string literal, quotes included; it is used as the '<field>' parameter of action('<action>', ...), where 'field' defaults to 'content' and 'action' defaults to 'send_email'. Values inserted into the send_email 'content' parameter are HTML-escaped; values inserted into any other parameter or action are not. Event values are written as text: numbers as JavaScript prints them (10, 10.5, 1e-7), lists and maps as JSON. String literals without a valid placeholder keep the output of each runtime before interpolation existed, so they are tested per runtime and not here. 'event' is merged with {\"user_id\": 15}, which makes the test rule match.",
   "cases": [
     { "name": "single variable", "param": "'Hola {{customer.name}}'", "event": { "customer": { "name": "Ana" } }, "expected": "Hola Ana" },
     { "name": "several variables", "param": "'{{customer.name}} {{customer.last_name}}'", "event": { "customer": { "name": "Ana", "last_name": "Perez" } }, "expected": "Ana Perez" },
@@ -31,16 +31,30 @@
     { "name": "value with placeholder is not interpolated again", "param": "'Hola {{customer.name}}'", "event": { "customer": { "name": "{{customer.secret}}", "secret": "s3cr3t" } }, "expected": "Hola {{customer.secret}}" },
     { "name": "value with regex replacement chars is inserted as is", "param": "'[{{customer.name}}]'", "event": { "customer": { "name": "a$1\\b$" } }, "expected": "[a$1\\b$]" },
     { "name": "backslash escaped apostrophe is kept", "param": "'it\\'s {{customer.name}}'", "event": { "customer": { "name": "Ana" } }, "expected": "it's Ana" },
-    { "name": "doubled apostrophe is kept", "param": "'it''s'", "event": {}, "expected": "it's" },
+    { "name": "doubled apostrophe is kept", "param": "'it''s {{customer.name}}'", "event": { "customer": { "name": "Ana" } }, "expected": "it's Ana" },
     { "name": "escaped apostrophes around a variable", "param": "'\\'{{customer.name}}\\''", "event": { "customer": { "name": "Ana" } }, "expected": "'Ana'" },
     { "name": "other backslash sequences are unchanged", "param": "'C:\\\\temp\\n'", "event": {}, "expected": "C:\\\\temp\\n" },
-    { "name": "escaped backslash before doubled apostrophe", "param": "'a\\\\''b'", "event": {}, "expected": "a\\\\'b" },
+    { "name": "escaped backslash before doubled apostrophe", "param": "'a\\\\''b{{customer.name}}'", "event": { "customer": { "name": "Ana" } }, "expected": "a\\\\'bAna" },
     { "name": "empty string literal", "param": "''", "event": {}, "expected": "" },
     { "name": "base64 value is unchanged", "param": "'__b64__SGVsbG8ge3tjdXN0b21lci5uYW1lfX0='", "event": { "customer": { "name": "Ana" } }, "expected": "__b64__SGVsbG8ge3tjdXN0b21lci5uYW1lfX0=" },
     { "name": "simple string token is unchanged", "param": "'high_risk'", "event": {}, "expected": "high_risk" },
     { "name": "send_email value is html escaped", "param": "'Hola {{customer.name}}'", "event": {"customer": {"name": "<a href=\"https://x.co\">Tom & Jerry's</a>"}}, "expected": "Hola &lt;a href=&quot;https://x.co&quot;&gt;Tom &amp; Jerry&#39;s&lt;/a&gt;" },
     { "name": "send_email literal html is not escaped", "param": "'<b>Hola</b> {{customer.name}}'", "event": {"customer": {"name": "Ana"}}, "expected": "<b>Hola</b> Ana" },
     { "name": "send_email already escaped value is escaped again", "param": "'{{customer.name}}'", "event": {"customer": {"name": "&amp;"}}, "expected": "&amp;amp;" },
-    { "name": "other actions do not escape values", "action": "notify", "param": "'Hola {{customer.name}}'", "event": {"customer": {"name": "<b>Ana</b> & co"}}, "expected": "Hola <b>Ana</b> & co" }
+    { "name": "other actions do not escape values", "action": "notify", "param": "'Hola {{customer.name}}'", "event": {"customer": {"name": "<b>Ana</b> & co"}}, "expected": "Hola <b>Ana</b> & co" },
+    { "name": "send_email to is not html escaped", "field": "to", "param": "'{{customer.email}}'", "event": { "customer": { "email": "o'brien&co@example.com" } }, "expected": "o'brien&co@example.com" },
+    { "name": "send_email subject is not html escaped", "field": "subject", "param": "'Alerta: {{customer.company}}'", "event": { "customer": { "company": "Johnson & Johnson <JNJ> \"Co\"" } }, "expected": "Alerta: Johnson & Johnson <JNJ> \"Co\"" },
+    { "name": "whole decimal is written without fraction", "action": "notify", "param": "'{{amount}}'", "event": { "amount": 10.0 }, "expected": "10" },
+    { "name": "decimal value", "action": "notify", "param": "'{{amount}}'", "event": { "amount": 10.5 }, "expected": "10.5" },
+    { "name": "small decimal is plain", "action": "notify", "param": "'{{amount}}'", "event": { "amount": 0.0001 }, "expected": "0.0001" },
+    { "name": "tiny decimal uses exponent", "action": "notify", "param": "'{{amount}}'", "event": { "amount": 1e-7 }, "expected": "1e-7" },
+    { "name": "huge number uses exponent", "action": "notify", "param": "'{{amount}}'", "event": { "amount": 1e21 }, "expected": "1e+21" },
+    { "name": "large integer", "action": "notify", "param": "'{{amount}}'", "event": { "amount": 123456789012345 }, "expected": "123456789012345" },
+    { "name": "negative decimal", "action": "notify", "param": "'{{amount}}'", "event": { "amount": -2.50 }, "expected": "-2.5" },
+    { "name": "list is written as json", "action": "notify", "param": "'{{tags}}'", "event": { "tags": ["a", "b"] }, "expected": "[\"a\",\"b\"]" },
+    { "name": "empty list is written as json", "action": "notify", "param": "'{{tags}}'", "event": { "tags": [] }, "expected": "[]" },
+    { "name": "map is written as json", "action": "notify", "param": "'{{data}}'", "event": { "data": { "k": "v", "n": 1.5, "i": 2, "z": null, "t": true, "l": [1, 2.0] } }, "expected": "{\"k\":\"v\",\"n\":1.5,\"i\":2,\"z\":null,\"t\":true,\"l\":[1,2]}" },
+    { "name": "json strings are escaped", "action": "notify", "param": "'{{data}}'", "event": { "data": { "s": "a\"b\\c\nd\te\u0001" } }, "expected": "{\"s\":\"a\\\"b\\\\c\\nd\\te\\u0001\"}" },
+    { "name": "send_email content json is html escaped", "param": "'{{data}}'", "event": { "data": { "k": "<v>" } }, "expected": "{&quot;k&quot;:&quot;&lt;v&gt;&quot;}" }
   ]
 }
