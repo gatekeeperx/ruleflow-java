@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.0]
+
+### Added
+- **`{{path}}` placeholders in string action parameters**: a string literal parameter such as `action('send_email', {'subject': 'Alerta {{customer.name}}'})` now gets each `{{path}}` replaced with the value at that path in the event.
+  - Keys are matched like property references: exact key first, then ignoring case.
+  - A missing path, a `null` value or a path through a non-map value becomes an empty string. The missing path is logged at `DEBUG`.
+  - Numbers are written as JavaScript prints them (`10`, `10.5`, `1e-7`). Lists and maps are written as JSON. ruleflow-ts 0.11.0 gives the same output.
+  - One single pass: placeholders inside inserted values are not replaced again.
+- **HTML escaping for the `send_email` body**: values inserted into the `content` parameter of `send_email` are HTML-escaped (`& < > " '`). The text written in the rule, and every other parameter (`to`, `subject`, other actions), is not escaped.
+
+### Changed
+- A string literal parameter that contains a valid `{{path}}` placeholder now gets it replaced. Before, the text was sent as written, so an existing rule that sends a literal `{{...}}` will change.
+- In those parameters only, `\'` and `''` are read as an apostrophe (`'it''s {{customer.name}}'` gives `it's Ana`). A string literal without a valid placeholder gives exactly the same output as 0.19.3, apostrophes included.
+
 ## [0.19.1]
 
 ### Fixed

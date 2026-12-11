@@ -31,7 +31,7 @@ public class ActionsVisitor {
             } else {
                 throw new IllegalArgumentException("Cannot find action name or identifier in " + action.getText());
             }
-            return new Pair<>(name, new ActionVisitor(visitor).visit(action));
+            return new Pair<>(name, new ActionVisitor(visitor, name).visit(action));
         })
         .collect(Collectors.toList());
     }
@@ -39,10 +39,16 @@ public class ActionsVisitor {
 
 class ActionVisitor {
 
-    private final Visitor visitor;
+    /** The only parameter rendered as HTML: the body of send_email. Its interpolated values are HTML-escaped. */
+    private static final String SEND_EMAIL = "send_email";
+    private static final String SEND_EMAIL_HTML_PARAM = "content";
 
-    public ActionVisitor(Visitor visitor) {
+    private final Visitor visitor;
+    private final boolean isSendEmail;
+
+    public ActionVisitor(Visitor visitor, String actionName) {
         this.visitor = visitor;
+        this.isSendEmail = SEND_EMAIL.equals(actionName);
     }
 
     public Map<String, String> visit(RuleFlowLanguageParser.ActionContext action) {
@@ -50,17 +56,25 @@ class ActionVisitor {
             return action.action_params().param_pairs().param_pair().stream()
                 .collect(Collectors.toMap(
                     a -> a.field_name.getText().replace("'", ""),
-                    a -> evaluateActionParamValue(a.field_value)
+                    a -> evaluateActionParamValue(a.field_name.getText().replace("'", ""), a.field_value)
             ));
         } else {
             return Map.of();
         }
     }
 
-    private String evaluateActionParamValue(RuleFlowLanguageParser.ActionParamValueContext fieldValue) {
+    private String evaluateActionParamValue(String fieldName, RuleFlowLanguageParser.ActionParamValueContext fieldValue) {
         if (fieldValue.validValue() != null) {
-            // Handle string literals, numbers, booleans, etc.
-            return fieldValue.validValue().getText().replace("'", "");
+            RuleFlowLanguageParser.ValidValueContext validValue = fieldValue.validValue();
+            String raw = validValue.getText();
+            if (validValue.string != null && ActionParamInterpolator.hasPlaceholder(raw)) {
+                // String literal with {{path}} placeholders: unescape it, then replace them with event values
+                boolean escapeHtml = isSendEmail && SEND_EMAIL_HTML_PARAM.equals(fieldName);
+                String text = ActionParamInterpolator.unescapeStringLiteral(raw);
+                return ActionParamInterpolator.interpolate(text, visitor.getData(), escapeHtml);
+            }
+            // Numbers, booleans, null, current date and string literals without placeholders: unchanged since 0.19.3
+            return raw.replace("'", "");
         } else if (fieldValue.validProperty() != null) {
             // Handle property references - resolve the actual value from the request data
             try {
